@@ -76,3 +76,28 @@ def test_bot_all_time_row(monkeypatch):
     assert grid[last][cols["Day total"]] == 28.5
     settled = next(r[5] for r in grid if r[4] == "Settled trades total") if any(r[4] == "Settled trades total" for r in grid) else 28.5
     assert settled == 28.5
+
+
+def test_rebates_row_is_account_minus_trades(monkeypatch):
+    """Under 'Settled trades total': account all-time (account + withdrawn - cash - referral) minus the settled trades."""
+    from openjarvis.polybot.brain import STRATEGY_VERSION
+    from openjarvis.server.crew.finance import LA
+    d1 = dt.datetime(2026, 11, 23, 12, tzinfo=LA)
+    rows = [{"settled_at": d1, "window_end": d1, "pnl": -102.41, "version": STRATEGY_VERSION, "asset": "btc"}]
+
+    async def noop(*a, **k):
+        return None
+
+    async def kvget(pool, key):
+        return {"account_value": 316.52} if "status" in str(key) else {}
+    monkeypatch.setattr(desk, "_ensure", noop)
+    monkeypatch.setattr(desk, "get_kv", kvget)
+    monkeypatch.setattr(desk, "load_money", noop)
+    monkeypatch.setattr(desk, "deposits", lambda a: 400.0)
+    monkeypatch.setattr(desk, "referral", lambda a: 100.0)
+    monkeypatch.setattr(desk, "withdrawn", lambda a: 84.83)
+    ws = load_workbook(io.BytesIO(asyncio.run(desk.export_daily(_Pool([], rows))))).active
+    grid = {r[4]: r[5] for r in ws.iter_rows(values_only=True) if r[4]}
+    assert grid["Polymarket account"] == 316.52 and abs(grid["All-time"] - (-98.65)) < 0.01
+    assert abs(grid["Settled trades total"] - (-102.41)) < 0.01
+    assert abs(grid["Rebates & other (account - trades)"] - 3.76) < 0.01

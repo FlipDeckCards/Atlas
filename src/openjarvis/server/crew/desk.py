@@ -1002,6 +1002,10 @@ async def export_daily(pool, account: str = "", rh_rows: Optional[list] = None) 
             box("Withdrawn", wd, "C71585")
         box_row += 1
     box("Settled trades total", total_profit, pnl=True)
+    if (dep or ref or wd) and st_acct is not None:
+        # Owner, 2026-11-28: Polymarket pays "Trader rebate" credits straight into the balance; they are not fills, so the trade
+        # total never sees them. This line is the account's all-time result minus the settled trades: rebates plus any rounding.
+        box("Rebates & other (account - trades)", (float(st_acct) + wd - dep - ref) - total_profit, pnl=True)
 
     # section 2: each bot by the same days
     row = max(row, box_row) + 2
