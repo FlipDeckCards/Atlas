@@ -1206,6 +1206,10 @@ def referral(account: str = "") -> Optional[float]:
     return _money("referral", account)
 
 
+# first day the 30 Day figure counts from (11/14 00:00 Pacific = 08:00 UTC); after 12/14 the normal rolling 30 days is the later date
+D30_FLOOR = dt.datetime(2026, 11, 14, 8, 0, tzinfo=dt.timezone.utc)
+
+
 async def _ledger_pnl(pool, asset: str, now: dt.datetime, account: str = "") -> Dict[str, float]:
     """Realised live P&L for one desk from its settled windows of the current strategy version: today (since LA midnight),
     last 30 days and all time. pre_today is what earlier strategy versions settled today; it is shown separately, not in the desk
@@ -1221,8 +1225,10 @@ async def _ledger_pnl(pool, asset: str, now: dt.datetime, account: str = "") -> 
     async with pool.acquire() as c:
         today = await c.fetchval(f"SELECT coalesce(sum(pnl),0) FROM polybot_windows WHERE {cur} AND settled_at >= $1",
                                  la_midnight(now), ar, STRATEGY_VERSION)
-        d30 = await c.fetchval(f"SELECT coalesce(sum(pnl),0) FROM polybot_windows WHERE {cur} AND settled_at >= $1",
-                               now - dt.timedelta(days=30), ar, STRATEGY_VERSION)
+        # owner 2026-11-30: everyone's 30 Day starts counting on 11/14 (LA midnight), then rolls over a normal 30 days; every rules
+        # version counts, so a version bump never drops settled trades from it
+        d30 = await c.fetchval(f"SELECT coalesce(sum(pnl),0) FROM polybot_windows WHERE mode='{lm}' AND {ASSET_SQL} = $2 AND settled_at >= $1",
+                               max(now - dt.timedelta(days=30), D30_FLOOR), ar)
         all_time = await c.fetchval(f"SELECT coalesce(sum(pnl),0) FROM polybot_windows WHERE mode='{lm}' AND {ASSET_SQL} = $1 AND {VER} = $2",
                                     ar, STRATEGY_VERSION)
         pre_today = await c.fetchval(f"SELECT coalesce(sum(pnl),0) FROM polybot_windows WHERE {old} AND settled_at >= $1",
