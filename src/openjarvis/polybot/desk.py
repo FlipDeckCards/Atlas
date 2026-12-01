@@ -535,6 +535,12 @@ class Desk:
                     if s is not None and (s >= 0.99 or s <= 0.01):                 # only a final $1 / $0 answer counts
                         mine = model.settle(self.tape, int(w.end), w.price_to_beat)
                         res = (mine[0] if mine else None), s >= 0.5
+                        if not self.base.account:                                  # 2026-11-30: logging only (owner's desks), never affects booking
+                            try:
+                                from openjarvis.polybot import close_probe
+                                self.log("info", close_probe.line(slug, self.tape.px, int(w.end), w.price_to_beat, res[1]))
+                            except Exception:
+                                pass
                         if mine and mine[1] != res[1]:
                             self.log("warn", f"{slug}: the index average said {'UP' if mine[1] else 'DOWN'} but the venue settled "
                                              f"{'UP' if res[1] else 'DOWN'}; booking the venue's result.")
