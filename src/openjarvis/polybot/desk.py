@@ -905,6 +905,20 @@ class Desk:
         return method in self._bets.get(slug, {})
 
     def _win_bonus(self, lot_pct: float, side: str, cost: float, secs_left: float) -> Tuple[float, str]:
+        """The lot after the win bonus and, on BTC 5m only, the raw-confidence lots and the day's halving (owner, 2026-11-30)."""
+        lot, note = self._win_bonus_base(lot_pct, side, cost, secs_left)
+        if self.cfg.asset != "btc" or lot <= 0:
+            return lot, note
+        raw = None if self.fair_model is None else (self.fair_model if side == "up" else 1.0 - self.fair_model)
+        new, raw_note = directional.btc_raw_lot(raw, lot)
+        if raw_note:
+            lot, note = new, raw_note
+        if self.cfg.mode == "live" and directional.btc_day_halved(self.rs.booked_pnl, self.rs.day_start):
+            lot *= directional.BTC_DAY_HALVE_FACTOR
+            note += f" (halved: the account is up {self.rs.booked_pnl / self.rs.day_start * 100:.1f}% today)"
+        return lot, note
+
+    def _win_bonus_base(self, lot_pct: float, side: str, cost: float, secs_left: float) -> Tuple[float, str]:
         """Owner, 2026-11-18 (XRP 5m): confidence sets the tier; a bet that is also one of the three "what wins" kinds gets the bonus
         on top (capped). The kinds, from XRP's v1.22 live fills: over 3 minutes left, bought 30-70c, or edge over 10c (the fair value
         of the side bought minus its price, as the Station's breakdown measures it). One kind is enough."""

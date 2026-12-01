@@ -204,7 +204,7 @@ def test_daily_pnl_download_reads_only_that_accounts_ledger():
     assert seen["mode"] == "live" and seen["kv"] == "status" and "owner_money" in seen["kvs"]
     box = {ws.cell(row=r, column=5).value: ws.cell(row=r, column=6).value for r in range(2, 12) if ws.cell(row=r, column=5).value}
     assert box == {"Polymarket account": 165.96, "All-time": -154.04, "Cash Deposited": 320, "Referral Deposited": 100,
-                   "Withdrawn": 100, "Settled trades total": 0}
+                   "Withdrawn": 100, "Settled trades total": 0, "Rebates & other (account - trades)": -154.04}
 
 
 def test_twelve_desks_five_fifteen_and_one_hour_for_every_coin():
