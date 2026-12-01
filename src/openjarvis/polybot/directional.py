@@ -112,6 +112,34 @@ def open_sides(fair_up: Optional[float], asset: str = "btc") -> Tuple[bool, bool
 WIN_BONUS = { "btc": (3.0, 10.0)}   # XRP cap 3%, so no lift (owner, 2026-11-24)   # BTC 5m (owner, 2026-11-22): the same +3 points, but only for bets with under 3 minutes left          # coin -> (percentage points added, cap in % of the balance)
 
 
+# Owner, 2026-11-30 (BTC 5m only): sizing by the model's RAW confidence on top of the calibrated tiers, so the day's biggest bets stop being the weak ones.
+# 85-90% raw is the desk's best bucket (all accounts since Nov 10: 368 fills, +7.9% per $ staked, 77% won): the lot is 8% of the balance.
+# 90-95% raw is the weakest (260 fills, -5.5% per $ staked, 72% won; it priced the same as the 85-90% bucket and won less): the lot is 3%.
+# These are the final lots: the win bonus does not lift them. Anything outside the two ranges keeps its calibrated tier and bonus.
+BTC_RAW_LOTS = ((0.90, 0.95, 3.0), (0.85, 0.90, 8.0))      # (raw confidence from, up to, lot % of the balance)
+# Once the account's settled profit for the day reaches this % of the day's starting balance, every BTC 5m bet is halved until midnight
+# Los Angeles, then the desk is back to full size. Owner, 2026-11-30: stop handing the profit back; review on Dec 14.
+BTC_DAY_HALVE_ROI = 9.0
+BTC_DAY_HALVE_FACTOR = 0.5
+
+
+def btc_raw_lot(raw_conf: Optional[float], lot_pct: float) -> Tuple[float, str]:
+    """BTC 5m: the lot after the raw-confidence ranges. raw_conf is the model's own probability for the side being bought."""
+    if raw_conf is None:
+        return lot_pct, ""
+    for lo, hi, lot in BTC_RAW_LOTS:
+        if lo <= raw_conf < hi:
+            return lot, f" (raw model {raw_conf * 100:.0f}%: lot set to {lot:g}%)"
+    return lot_pct, ""
+
+
+def btc_day_halved(booked_pnl: Optional[float], day_start: Optional[float]) -> bool:
+    """True once the account's settled P&L today is at least BTC_DAY_HALVE_ROI % of the day's starting balance."""
+    if booked_pnl is None or not day_start or day_start <= 0:
+        return False
+    return booked_pnl / day_start * 100.0 >= BTC_DAY_HALVE_ROI
+
+
 CUSHION_Z = 0.5
 # v1.22: each method (directional, edge, late) may place ONE bet per window. Edge and Late are extra triggers with their own
 # entry rules; they keep the same confidence floor, lot tier, cushion and momentum filters as directional. Every method's bets in
