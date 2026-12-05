@@ -522,8 +522,11 @@ function renderSide(force) {
   const ae = document.activeElement;
   // never rebuild the panel under someone's fingers: wait until they leave the field they are typing in
   // leaving a field to another field in the same panel (a guided box's second input) must not rebuild it: wait for focus to settle first
-  if (!force && ae && side.contains(ae) && /INPUT|TEXTAREA/.test(ae.tagName) && ae.value) {
-    ae.onblur = () => setTimeout(() => { if (!side.contains(document.activeElement)) renderSide(true); }, 0);
+  // the Connections panel sits outside side-body, so guard it too (a pasted key was wiped by the 4-second refresh)
+  const links = document.getElementById('links-box');
+  const inPanel = el => el && (side.contains(el) || links.contains(el));
+  if (!force && ae && inPanel(ae) && /INPUT|TEXTAREA/.test(ae.tagName) && ae.value) {
+    ae.onblur = () => setTimeout(() => { if (!inPanel(document.activeElement)) renderSide(true); }, 0);
     return;
   }
   const focused = document.activeElement && document.activeElement.id;
@@ -1772,7 +1775,7 @@ function outboxSec(m) {
 }
 
 // ── a subscriber's setup: add businesses, then connect each service step by step ──
-let GUIDE = null;
+let GUIDE = null, GUIDE_DRAFT = {};       // what was typed into an open connection form survives every refresh
 function usageLine(u) {
   return 'This month: ' + u.included_pct + '% of included crew work used' +
     (u.payg ? ' · extra usage ' + money(u.extra_billed_usd) + ' of ' + money(u.extra_cap_usd) + ' cap' : (u.included_pct >= 100 ? ' · the crew resumes on the 1st' : ''));
@@ -1794,19 +1797,29 @@ function guideBox(kind) {
   if (kind === 'phone') { const a = new Uint8Array(6); crypto.getRandomValues(a); inp.value = 'https://ntfy.sh/aibussol-' + Array.from(a, x => x.toString(16).padStart(2, '0')).join(''); }
   if (kind === 'stripe' || kind === 'github' || kind === 'google_play') inp.autocomplete = 'off';
   if (kind === 'google_play') inp.maxLength = 4000;
+  inp.id = 'guide-' + kind + '-v';
+  if (GUIDE_DRAFT[kind + ':v'] != null) inp.value = GUIDE_DRAFT[kind + ':v'];
+  inp.addEventListener('input', () => { GUIDE_DRAFT[kind + ':v'] = inp.value; });
+  inp.addEventListener('paste', () => setTimeout(() => { GUIDE_DRAFT[kind + ':v'] = inp.value; }, 0));
   box.append(inp);
   let ex = null;
-  if (g.extra) { ex = mk('input'); ex.type = 'text'; ex.placeholder = g.extra; ex.style.marginTop = '6px'; box.append(ex); }
+  if (g.extra) {
+    ex = mk('input'); ex.type = 'text'; ex.placeholder = g.extra; ex.style.marginTop = '6px'; ex.id = 'guide-' + kind + '-x';
+    if (GUIDE_DRAFT[kind + ':x'] != null) ex.value = GUIDE_DRAFT[kind + ':x'];
+    ex.addEventListener('input', () => { GUIDE_DRAFT[kind + ':x'] = ex.value; });
+    ex.addEventListener('paste', () => setTimeout(() => { GUIDE_DRAFT[kind + ':x'] = ex.value; }, 0));
+    box.append(ex);
+  }
   const msg = mk('div', 'dim'); const row = mk('div', 'row');
   const go = mk('button', 'b', kind === 'rules' ? 'SAVE' : 'TEST & SAVE'), no = mk('button', 'b no', 'Close');
   go.onclick = async () => {
     go.disabled = true; msg.textContent = kind === 'rules' ? 'Saving…' : 'Testing with ' + g.label.split(' (')[0] + '…';
     const x = await api('/api/crew/connect/' + kind, 'POST', { value: inp.value, extra: ex ? ex.value : '' }).catch(() => null);
     go.disabled = false;
-    if (x && x.ok) { GUIDE = null; refresh(); loadFinance(); }
+    if (x && x.ok) { GUIDE = null; GUIDE_DRAFT = {}; refresh(); loadFinance(); }
     else msg.textContent = x && typeof x.data.detail === 'string' ? x.data.detail : 'That did not work. Try again.';
   };
-  no.onclick = () => { GUIDE = null; renderSide(true); };
+  no.onclick = () => { GUIDE = null; GUIDE_DRAFT = {}; renderSide(true); };
   row.append(go, no); box.append(row, msg);
   if (kind === 'stripe') box.append(mk('div', 'pnl-note', 'Your key is tested, stored encrypted and never shown again. Anything that charges or publishes still waits for your Approve.'));
   return box;
