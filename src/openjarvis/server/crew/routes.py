@@ -381,7 +381,7 @@ async def crew_state(request: Request):
     st["connections"] = await conns.status(engine.store, uid, envx)
     if not owner:
         # a subscriber's own connections, each with its guided steps
-        for kind in ("stripe", "github", "marnyx", "google_play"):
+        for kind in ("stripe", "github", "render", "marnyx", "google_play"):
             st["connections"][kind].update(guide=kind, setup="" if st["connections"][kind]["connected"] else "Connect it step by step.")
         phone = bool(await tenant.get(engine.store, uid, "notify_url"))
         st["connections"]["phone"] = {"connected": phone, "built": True, "label": "Phone alerts and briefs", "actions": [], "guide": "phone",

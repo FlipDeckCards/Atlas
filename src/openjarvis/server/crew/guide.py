@@ -39,6 +39,15 @@ GUIDES: Dict[str, Dict[str, Any]] = {
         "field": "Token (github_pat_…)",
         "extra": "Repos, e.g. you/your-site, you/your-app",
     },
+    "render": {
+        "label": "Render (your hosting)",
+        "steps": [
+            "Sign in at https://dashboard.render.com and open Account Settings → API Keys.",
+            "Click “Create API Key”, name it “Aibussol”, and copy the key.",
+            "Paste it below, then Test & save. Aibussol only checks that it can read your services; the key is stored encrypted and never shown again.",
+        ],
+        "field": "Render API key",
+    },
     "marnyx": {
         "label": "Marnyx (your socials and email campaigns)",
         "steps": [

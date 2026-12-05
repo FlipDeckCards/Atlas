@@ -1795,7 +1795,7 @@ function guideBox(kind) {
   if (kind !== 'rules' && kind !== 'google_play') inp.type = 'text';
   if (kind === 'rules') { inp.value = S.house_rules || ''; inp.maxLength = 2000; }
   if (kind === 'phone') { const a = new Uint8Array(6); crypto.getRandomValues(a); inp.value = 'https://ntfy.sh/aibussol-' + Array.from(a, x => x.toString(16).padStart(2, '0')).join(''); }
-  if (kind === 'stripe' || kind === 'github' || kind === 'google_play') inp.autocomplete = 'off';
+  if (kind === 'stripe' || kind === 'github' || kind === 'render' || kind === 'google_play') inp.autocomplete = 'off';
   if (kind === 'google_play') inp.maxLength = 4000;
   inp.id = 'guide-' + kind + '-v';
   if (GUIDE_DRAFT[kind + ':v'] != null) inp.value = GUIDE_DRAFT[kind + ':v'];
@@ -1814,7 +1814,9 @@ function guideBox(kind) {
   const go = mk('button', 'b', kind === 'rules' ? 'SAVE' : 'TEST & SAVE'), no = mk('button', 'b no', 'Close');
   go.onclick = async () => {
     go.disabled = true; msg.textContent = kind === 'rules' ? 'Saving…' : 'Testing with ' + g.label.split(' (')[0] + '…';
-    const x = await api('/api/crew/connect/' + kind, 'POST', { value: inp.value, extra: ex ? ex.value : '' }).catch(() => null);
+    const x = await (kind === 'render'
+      ? api('/api/crew/render/connect', 'POST', { api_key: inp.value.trim() })          // Render has its own route (it also clears the products cache)
+      : api('/api/crew/connect/' + kind, 'POST', { value: inp.value, extra: ex ? ex.value : '' })).catch(() => null);
     go.disabled = false;
     if (x && x.ok) { GUIDE = null; GUIDE_DRAFT = {}; refresh(); loadFinance(); }
     else msg.textContent = x && typeof x.data.detail === 'string' ? x.data.detail : 'That did not work. Try again.';
@@ -1874,7 +1876,7 @@ function linksSec() {
       const b = mk('button', c.connected ? 'b no' : 'b', c.connected ? 'Disconnect' : 'Connect');
       b.onclick = async () => {
         if (!c.connected) { GUIDE = c.guide; renderSide(true); return; }
-        if (confirm('Disconnect ' + c.label + '? Its key is deleted.')) { await api('/api/crew/connect/' + c.guide + '/disconnect', 'POST', {}); refresh(); }
+        if (confirm('Disconnect ' + c.label + '? Its key is deleted.')) { await api(c.guide === 'render' ? '/api/crew/render/disconnect' : '/api/crew/connect/' + c.guide + '/disconnect', 'POST', {}); refresh(); }
       };
       r.append(b);
     }
