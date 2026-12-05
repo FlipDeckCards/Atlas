@@ -116,7 +116,9 @@ WIN_BONUS = { "btc": (3.0, 10.0)}   # XRP cap 3%, so no lift (owner, 2026-11-24)
 # 85-90% raw is the desk's best bucket (all accounts since Nov 10: 368 fills, +7.9% per $ staked, 77% won): the lot is 8% of the balance.
 # 90-95% raw is the weakest (260 fills, -5.5% per $ staked, 72% won; it priced the same as the 85-90% bucket and won less): the lot is 3%.
 # These are the final lots: the win bonus does not lift them. Anything outside the two ranges keeps its calibrated tier and bonus.
-BTC_RAW_LOTS = ((0.90, 0.95, 3.0), (0.85, 0.90, 8.0))      # (raw confidence from, up to, lot % of the balance)
+# 2026-12-05 (owner): REVERTED. Live since 11/30 19:10 PT the 85-90% bucket at 8% went 18 fills, -$80, 50% won (it needs ~75% to break
+# even), so every BTC bet is back on its calibrated tier + bonus. The table is empty on purpose; the code path stays for a later retest.
+BTC_RAW_LOTS = ()      # (raw confidence from, up to, lot % of the balance)
 # Once the account's settled profit for the day reaches this % of the day's starting balance, every BTC 5m bet is halved until midnight
 # Los Angeles, then the desk is back to full size. Owner, 2026-11-30: stop handing the profit back; review on Dec 14.
 BTC_DAY_HALVE_ROI = 9.0
