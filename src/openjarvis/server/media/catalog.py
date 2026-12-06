@@ -15,7 +15,7 @@ MEDIA_ITEMS_DDL = """
 CREATE TABLE IF NOT EXISTS media_items (
     id               UUID PRIMARY KEY,
     user_id          TEXT NOT NULL,
-    kind             TEXT NOT NULL CHECK (kind IN ('image', 'sound', 'video')),
+    kind             TEXT NOT NULL CHECK (kind IN ('image', 'sound', 'video', 'model')),
     title            TEXT NOT NULL,
     prompt           TEXT,
     provider         TEXT,
@@ -27,10 +27,18 @@ CREATE TABLE IF NOT EXISTS media_items (
     created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS media_items_user_created_idx ON media_items (user_id, created_at);
+-- 3D models (Meshy) joined in Dec 2026: widen the kind check on tables made before then
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'media_items_kind_check' AND pg_get_constraintdef(oid) LIKE '%model%') THEN
+        ALTER TABLE media_items DROP CONSTRAINT IF EXISTS media_items_kind_check;
+        ALTER TABLE media_items ADD CONSTRAINT media_items_kind_check CHECK (kind IN ('image', 'sound', 'video', 'model'));
+    END IF;
+EXCEPTION WHEN duplicate_object THEN NULL;          -- two workers starting together: the other one already did it
+END $$;
 """
 
-KINDS = ("image", "sound", "video")
-EXTENSIONS = {"image/jpeg": "jpg", "image/png": "png", "audio/mpeg": "mp3", "video/mp4": "mp4"}
+KINDS = ("image", "sound", "video", "model")
+EXTENSIONS = {"image/jpeg": "jpg", "image/png": "png", "audio/mpeg": "mp3", "video/mp4": "mp4", "model/gltf-binary": "glb"}
 
 
 @dataclass

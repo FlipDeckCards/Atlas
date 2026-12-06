@@ -23,7 +23,7 @@ from openjarvis.server.media import (
 from openjarvis.server.media import (
     image as image_mod,
 )
-from openjarvis.server.media import spritesheet
+from openjarvis.server.media import meshy, spritesheet
 from openjarvis.server.media import (
     sound as sound_mod,
 )
@@ -464,6 +464,57 @@ async def _duration(data: bytes) -> Optional[float]:
         return None
 
 
+class _MeshyGate:
+    """gate_generation wants a provider object; Meshy is a module."""
+    id = "meshy"
+
+    @staticmethod
+    def configured() -> bool:
+        return meshy.configured()
+
+
+async def model3d_and_save(ctx: Ctx, prompt: str = "", item_id: str = "") -> Dict[str, Any]:
+    """A textured 3D model (GLB) from Meshy, made from a text description or from one of the caller's saved pictures.
+    Same gates, caps and spend logging as every paid picture. The GLB is saved as a 'model' item; Meshy's preview picture,
+    when it sends one, is saved too as an image item pointing at the model (edited_from_id), so the library shows a thumbnail.
+    -> {'item': model dict with url, 'thumbnail': image dict or None, 'cost_usd': float}"""
+    estimate = meshy.estimate_cost_usd()
+    await gate_generation(ctx, _MeshyGate, estimate)
+    image = None
+    title = meshy.clean_prompt(prompt)
+    if item_id:
+        source = await get_owned(ctx, item_id)
+        if source.kind != "image":
+            raise MediaServiceError(400, "unsupported", "That item is not a picture.")
+        try:
+            image = (await ctx.storage.get(source.storage_key), source.mime_type)
+        except StorageError as exc:
+            raise MediaServiceError(exc.status_code, "storage_failed", exc.public_message) from None
+        title = f"{source.title} (3D)"
+    elif not title:
+        raise MediaServiceError(422, "bad_request", "Describe the 3D model you want.")
+    try:
+        result = await meshy.generate(prompt=title, image=image)
+    except MediaError as exc:
+        raise MediaServiceError(exc.status_code, "media_failed", exc.public_message) from None
+    except Exception:
+        logger.exception("3D model generation failed")
+        raise MediaServiceError(502, "media_failed", "The 3D model could not be made right now. Please try again.") from None
+    day = hardening.utc_day()                                   # Meshy charged the credits: the cost counts even if saving fails
+    await ctx.store.add_spend("media:" + ctx.user_id, day, estimate)
+    await ctx.store.add_spend(GLOBAL_KEY, day, estimate)
+    model = await save_item(ctx, kind="model", data=result.data, mime=meshy.GLB_MIME, title=title, prompt=meshy.clean_prompt(prompt) or None,
+                            provider=f"meshy:{result.task_id}", edited_from_id=item_id or None)
+    thumb = None
+    if result.thumbnail:
+        try:
+            thumb = await save_item(ctx, kind="image", data=result.thumbnail, mime="image/png", title=f"{title} (3D preview)", prompt=None,
+                                    provider="meshy", edited_from_id=model.id)
+        except MediaServiceError as exc:
+            logger.warning("the 3D preview picture could not be saved: %s", exc.error)
+    return {"item": with_url(ctx, model), "thumbnail": with_url(ctx, thumb) if thumb else None, "cost_usd": estimate}
+
+
 # ── library ─────────────────────────────────────────────────────────────────────────────────────
 
 async def get_owned(ctx: Ctx, item_id: str) -> MediaItem:
@@ -485,7 +536,7 @@ async def list_items(ctx: Ctx, kind: Optional[str], limit: Optional[int], cursor
     require_flag()
     rate_limit(ctx, "media_read")
     n = max(1, min(LIST_MAX, int(limit) if limit else LIST_DEFAULT))
-    items, nxt = await ctx.catalog.list(ctx.user_id, kind if kind in ("image", "sound", "video") else None, n, cursor)
+    items, nxt = await ctx.catalog.list(ctx.user_id, kind if kind in ("image", "sound", "video", "model") else None, n, cursor)
     return {"items": [with_url(ctx, i) for i in items], "next_cursor": nxt, "used_bytes": await ctx.catalog.total_bytes(ctx.user_id), "quota_bytes": quota_bytes()}
 
 
@@ -506,7 +557,7 @@ async def edit_item(ctx: Ctx, item_id: str, operation: str, params: Optional[Dic
     rate_limit(ctx, "media_edit")
     item = await get_owned(ctx, item_id)
     if item.kind not in ("image", "sound"):
-        raise MediaServiceError(400, "unsupported", "Video cannot be edited: video is not supported.")
+        raise MediaServiceError(400, "unsupported", "Only pictures and sounds can be edited here.")
     try:
         original = await ctx.storage.get(item.storage_key)
     except StorageError as exc:
@@ -530,4 +581,7 @@ async def regenerate_item(ctx: Ctx, item_id: str, prompt: str) -> MediaItem:
         return await generate_and_save(ctx, "image", prompt=prompt, edited_from_id=item.id)
     if item.kind == "sound":
         return await generate_and_save(ctx, "sound", text=prompt, edited_from_id=item.id)
+    if item.kind == "model":
+        res = await model3d_and_save(ctx, prompt or item.prompt or item.title)
+        return await get_owned(ctx, res["item"]["id"])
     raise MediaServiceError(400, "unsupported", "Video is not supported.")

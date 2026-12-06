@@ -697,7 +697,7 @@ function librarySec() {
       const sub = t.design ? 'design pack · ' + t.files.length + ' files' : rep.kind;
       const r = mk('div', 'lib-row' + (selected === 'm:' + rep.id ? ' sel' : ''));
       if (rep.kind === 'image') { const im = mk('img', 'lib-thumb'); im.alt = ''; im.loading = 'lazy'; mediaBlob(rep).then(u => { im.src = u; }).catch(() => { im.style.opacity = '0.3'; }); r.append(im); }
-      else r.append(mk('span', 'lib-ico', rep.kind === 'sound' ? '♪' : '▶'));
+      else r.append(mk('span', 'lib-ico', rep.kind === 'sound' ? '♪' : rep.kind === 'model' ? '⬢' : '▶'));
       const box = mk('div'); box.style.minWidth = '0'; box.append(mk('div', 'lib-t', label), mk('div', 'lib-k', sub)); r.append(box);
       r.onclick = () => openMedia(rep.id, rep.kind);
       grid.append(r);
@@ -713,6 +713,29 @@ function mediaBlob(it) {
     .then(async r => { if (!r.ok) throw new Error(String(r.status)); return URL.createObjectURL(await r.blob()); });
   BLOBS.set(it.id, p); p.catch(() => BLOBS.delete(it.id));
   return p;
+}
+// a 3D model (GLB from Meshy): spin it with Google's <model-viewer>, loaded once on first use, plus a download button
+let MV_LOADING = null;
+function loadModelViewer() {
+  if (window.customElements && customElements.get('model-viewer')) return Promise.resolve();
+  if (!MV_LOADING) MV_LOADING = new Promise((ok, no) => {
+    const sc = document.createElement('script'); sc.type = 'module';
+    sc.src = 'https://ajax.googleapis.com/ajax/libs/model-viewer/3.5.0/model-viewer.min.js';
+    sc.onload = ok; sc.onerror = () => { MV_LOADING = null; no(new Error('viewer')); }; document.head.append(sc);
+  });
+  return MV_LOADING;
+}
+function modelViewer(it) {
+  const box = mk('div'), st = mk('div', 'dim', 'Loading the 3D viewer…');
+  const mv = document.createElement('model-viewer');
+  mv.setAttribute('camera-controls', ''); mv.setAttribute('auto-rotate', ''); mv.setAttribute('shadow-intensity', '1');
+  mv.style.width = '100%'; mv.style.height = '320px'; mv.style.background = '#0b1016'; mv.style.borderRadius = '6px';
+  const dl = mk('button', 'b', 'Download GLB'); dl.style.marginTop = '8px';
+  dl.onclick = () => mediaBlob(it).then(u => { const a = document.createElement('a'); a.href = u; a.download = (it.title || 'model').replace(/[^\w .()-]+/g, '') + '.glb'; a.click(); });
+  box.append(mv, st, dl);
+  Promise.all([loadModelViewer(), mediaBlob(it)]).then(([, u]) => { mv.src = u; st.textContent = 'Drag to spin, pinch or scroll to zoom.'; })
+    .catch(() => { st.textContent = 'The 3D viewer could not load here. Download the GLB to open it in Blender or Unreal.'; });
+  return box;
 }
 // a picture opens in the image studio, a tab of its own (view the whole picture, crop, erase, remove the background, change it with the image model)
 function openStudioTab(id) { window.open('/studio?id=' + encodeURIComponent(id), '_blank'); }
@@ -733,6 +756,7 @@ function mediaSec() {
   if (it.kind === 'image') { const o = mk('button', 'b', 'Open in the image studio'); o.style.margin = '4px 0 8px'; o.onclick = () => openStudioTab(it.id); s.append(o); }
   const kb = it.size_bytes > 1048576 ? (it.size_bytes / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(it.size_bytes / 1024)) + ' KB';
   s.append(mk('div', 'dim', it.kind + ' · ' + kb + (it.duration_seconds ? ' · ' + it.duration_seconds + 's' : '')));
+  if (it.kind === 'model') { s.append(modelViewer(it)); return s; }
   const media = document.createElement(it.kind === 'image' ? 'img' : 'audio');
   if (it.kind === 'sound') media.controls = true;
   mediaBlob(it).then(u => { media.src = u; }).catch(() => { media.alt = 'The file could not be loaded.'; });

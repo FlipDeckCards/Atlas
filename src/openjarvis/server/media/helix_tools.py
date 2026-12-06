@@ -25,12 +25,12 @@ from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from openjarvis.server import hardening
-from openjarvis.server.media import service, spritesheet
+from openjarvis.server.media import meshy, service, spritesheet
 from openjarvis.server.media.service import Ctx, MediaServiceError
 
 logger = logging.getLogger(__name__)
 
-PAID_TOOLS = {"generate_image", "generate_speech", "vary_image", "make_sprite_sheet"}
+PAID_TOOLS = {"generate_image", "generate_speech", "vary_image", "make_sprite_sheet", "make_3d_model"}
 FREE_TOOLS = {"list_library", "open_item", "edit_item"}
 PENDING_TTL_S = 10 * 60
 MAX_TOOL_ROUNDS = 3
@@ -64,9 +64,18 @@ TOOLS: List[Dict[str, Any]] = [
             "notes": {"type": "string", "description": "Anything said about the style or the character's moves (300 characters at most)."},
             "item_id": {"type": "string", "description": "The library id of the character picture. Leave out to use the most recently attached picture."}}}}},
     {"type": "function", "function": {
+        "name": "make_3d_model",
+        "description": "Make a textured 3D MODEL (a GLB file for Unreal, Unity, Blender or a web game) with Meshy and save it to the library. "
+                       "From a text description, or from a picture: pass from_picture true to use the picture the person just attached, or item_id for a saved library picture. "
+                       "Use this whenever the person asks for a 3D model, 3D asset, mesh or GLB. Takes 1 to 4 minutes and costs Meshy credits, so the system asks the person to confirm first.",
+        "parameters": {"type": "object", "properties": {
+            "prompt": {"type": "string", "description": "What the model is (800 characters at most). Needed unless it is made from a picture."},
+            "from_picture": {"type": "boolean", "description": "true to make it from the most recently attached picture."},
+            "item_id": {"type": "string", "description": "The library id of a saved picture to make the model from."}}}}},
+    {"type": "function", "function": {
         "name": "list_library",
         "description": "List the user's saved media (titles and ids).",
-        "parameters": {"type": "object", "properties": {"kind": {"type": "string", "enum": ["all", "image", "sound"]}}}}},
+        "parameters": {"type": "object", "properties": {"kind": {"type": "string", "enum": ["all", "image", "sound", "model"]}}}}},
     {"type": "function", "function": {
         "name": "open_item",
         "description": "Open a saved item in the viewer panel.",
@@ -81,6 +90,7 @@ SYSTEM_ADDENDUM = (
     " You can create and manage the user's media with tools. When the user attaches a picture and asks for versions, variations or edits of it, call vary_image "
     "(the attached picture is saved and its library id is in the message; never describe it and call generate_image instead). "
     "If they ask for a sprite sheet, call make_sprite_sheet instead: it builds the standard sheet with a labelled row per animation. "
+    "If they ask for a 3D model, 3D asset, mesh or GLB, call make_3d_model (with from_picture true when they attached the picture to turn into 3D). "
     "For generate_image, generate_speech and vary_image the system will ask the user to confirm: after "
     "calling one, say in one sentence exactly what you will make and that it needs their yes; never say something was created unless a tool result says "
     "'Saved'. You can only do speech, not sound effects or music. Use list_library, open_item and edit_item for the user's own library only."
@@ -232,6 +242,9 @@ async def keep_attached(ctx: Ctx, items: List[Any]) -> List[Dict[str, Any]]:
 
 
 def describe(tool: str, args: Dict[str, Any]) -> str:
+    if tool == "make_3d_model":
+        src = "your picture" if args.get("item_id") else f'"{_short(args.get("prompt"), 200)}"'
+        return f"make a textured 3D model (GLB) with Meshy from {src}; it takes 1 to 4 minutes"
     if tool == "make_sprite_sheet" and args.get("layout") != "rows":
         labels = [label for label, _ in spritesheet.clean_sections(args.get("animations"), True)]
         return f'make a sprite sheet from your picture in the standard layout, one 4K picture with {len(labels)} labelled panels ({", ".join(l.title() for l in labels)})'
@@ -251,6 +264,10 @@ def describe(tool: str, args: Dict[str, Any]) -> str:
 
 async def run_paid(ctx: Ctx, tool: str, args: Dict[str, Any]) -> Dict[str, Any]:
     """Run a confirmed paid action through the normal gates (media cap, rate limit, quota) and save it."""
+    if tool == "make_3d_model":
+        res = await service.model3d_and_save(ctx, _clip(args.get("prompt"), 800), str(args.get("item_id") or ""))
+        # one item, so the chat opens the model itself (the preview picture is in the library too)
+        return {"saved": True, "title": f'3D model "{res["item"]["title"]}" (GLB, about ${res["cost_usd"]:.2f} in Meshy credits)', "item": res["item"]}
     if tool == "generate_image":
         item = await service.generate_and_save(ctx, "image", prompt=_clip(args.get("prompt"), 500))
     elif tool == "make_sprite_sheet":
@@ -271,6 +288,8 @@ async def run_paid(ctx: Ctx, tool: str, args: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _estimate(tool: str, args: Dict[str, Any], ctx: Optional[Ctx] = None) -> float:
+    if tool == "make_3d_model":
+        return meshy.estimate_cost_usd()
     if tool == "make_sprite_sheet":
         return service.estimate_sprite_sheet(args.get("animations"), bool(ctx and ctx.unlimited), args.get("layout") or "template")
     if tool == "vary_image":
@@ -295,7 +314,20 @@ async def execute_tool(ctx: Ctx, name: str, args: Dict[str, Any], *, user_messag
         if name in PAID_TOOLS:
             if name == "generate_speech" and looks_like_sound_effect(user_message):
                 return {"text": "Refused: generate_speech is speech only and cannot make sound effects or music. " + SFX_REPLY, "ui": ui}
-            if name != "make_sprite_sheet" and not _clip(args.get("text" if name == "generate_speech" else "prompt"), 5):
+            if name == "make_3d_model":
+                pid = str(args.get("item_id") or "") or (latest_attached(ctx.user_id) or "" if args.get("from_picture") else "")
+                if args.get("from_picture") and not pid:
+                    return {"text": "Error: there is no picture to work from. Ask the user to attach one.", "ui": ui}
+                if pid:
+                    src = await service.get_owned(ctx, pid)
+                    if src.kind != "image":
+                        return {"text": "Error: that item is not a picture.", "ui": ui}
+                    args = dict(args, item_id=src.id)
+                elif not _clip(args.get("prompt"), 5):
+                    return {"text": "Error: nothing to make. Ask the user what 3D model they want.", "ui": ui}
+                if not meshy.configured():
+                    return {"text": "Could not do that: 3D models are not set up yet (MESHY_API_KEY is missing on Render).", "ui": ui}
+            elif name != "make_sprite_sheet" and not _clip(args.get("text" if name == "generate_speech" else "prompt"), 5):
                 return {"text": "Error: nothing to make. Ask the user what they want.", "ui": ui}
             service.require_flag()
             if name in ("vary_image", "make_sprite_sheet"):
@@ -325,7 +357,7 @@ async def execute_tool(ctx: Ctx, name: str, args: Dict[str, Any], *, user_messag
             # nothing has been spent and nothing runs until the person's next message is an explicit yes
             return {"text": f"NOT RUN YET. Waiting for the user's confirmation. Tell them you will {p.description}, estimated cost about ${est:.4f}, and ask them to reply 'yes'.", "ui": ui}
         if name == "list_library":
-            kind = args.get("kind") if args.get("kind") in ("image", "sound") else None
+            kind = args.get("kind") if args.get("kind") in ("image", "sound", "model") else None
             data = await service.list_items(ctx, kind, 20, None)
             rows = [f'{i["title"]} ({i["kind"]}, id {i["id"]})' for i in data["items"]]
             return {"text": "Library: " + ("; ".join(rows) if rows else "empty"), "ui": ui}
